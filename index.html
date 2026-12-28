@@ -181,6 +181,7 @@ function importedCar(){
 }
 function smoothCar(model,wing){
   if(model===4)return importedCar();
+  if(MODELS[model].classic)return new Float32Array(buildClassic(model,wing));
   return new Float32Array(buildBody(model));
   const M=MODELS[model],V=[];
   const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],crs=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],nz=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l)};
@@ -507,6 +508,93 @@ function buildBody(mi){
   for(const zw of wheels)for(const s of[-1,1])addWheel(V,s,zw,Y,.855,1.068);
   return V;
 }
+/* ================= KLASİKLER: köşeli gövde, krom tampon, eski usul farlar ================= */
+function cbox(V,c,h,m){const[x,y,z]=c,[a,b,d]=h;
+  const f=(p,n)=>{for(const i of[0,1,2,0,2,3])V.push(x+p[i][0]*a,y+p[i][1]*b,z+p[i][2]*d,...n,m)};
+  for(const s of[-1,1]){f([[s,-1,-1],[s,1,-1],[s,1,1],[s,-1,1]],[s,0,0]);f([[-1,s,-1],[1,s,-1],[1,s,1],[-1,s,1]],[0,s,0]);f([[-1,-1,s],[1,-1,s],[1,1,s],[-1,1,s]],[0,0,s])}}
+function buildClassic(mi,o){
+  const S=SPEC[mi],V=[],W=MODELS[mi].wh,BELT=curve(S.belt),HW=curve(S.hw);
+  const z0=S.hw[0][0],z1=S.hw[S.hw.length-1][0],R=W.k*.43+.045,Y=W.y;
+  const arch=z=>{for(const w of[W.zr,W.zf]){const d=Math.abs(z-w);if(d<R)return Y+Math.sqrt(R*R-d*d)}return 0};
+  const Z=[];for(let i=0;i<=100;i++)Z.push(z0+(z1-z0)*i/100);
+  for(const w of[W.zr,W.zf])for(const e of[-R,R])Z.push(w+e-.004,w+e+.004,w+e*.96,w+e*.88);
+  Z.sort((a,b)=>a-b);
+  const secs=Z.map(z=>{const hw=HW(z),b=BELT(z),ar=arch(z),sill=Math.max(.27,ar);
+    return{under:[[0,.25],[.62,.25],[.62,sill],[hw*.96,sill]],
+      low:[[hw*.96,sill],[hw,Math.max(.42,sill+.01)],[hw,Math.max(.66,sill+.02)]],
+      mid:[[hw,Math.max(.66,sill+.02)],[hw*1.012,Math.max(.72,sill+.03)],[hw*.988,Math.max(.755,sill+.04)]],
+      high:[[hw*.988,Math.max(.755,sill+.04)],[hw*.975,b-.035],[hw*.945,b]],
+      deck:[[hw*.945,b],[hw*.86,b+.018],[hw*.45,b+.032],[0,b+.036]]}});
+  const loft=k=>secs.map((s,i)=>s[k].map(([x,y])=>[x,y,Z[i]]));
+  skin(V,loft('under'),2);for(const k of['low','mid','high','deck'])skin(V,loft(k),0);
+  /* ön ve arka düz paneller */
+  for(const[i,d]of[[0,-1],[Z.length-1,1]]){const s=secs[i],ring=[...s.under,...s.low,...s.mid,...s.high,...s.deck],c=[0,.6,Z[i]],n=[0,0,d];
+    for(const sd of[1,-1])for(let j=0;j<ring.length-1;j++)for(const p of[c,[sd*ring[j][0],ring[j][1],Z[i]],[sd*ring[j+1][0],ring[j+1][1],Z[i]]])V.push(...p,...n,0)}
+  /* cam evi: eğik arka cam, düz tavan, eğik ön cam */
+  const[c0,c1,c2,c3]=S.cab,roof=S.roof,roofMat=S.two?12:0;
+  const rY=z=>{const b=BELT(z)+.02;if(z<c1)return b+(roof-b)*Math.sin((z-c0)/(c1-c0)*1.5708)**.95;if(z>c2)return b+(roof-b)*((c3-z)/(c3-c2))**.9;return roof+.018*Math.sin((z-c1)/(c2-c1)*3.14159)};
+  const CZ=[];for(let i=0;i<=80;i++)CZ.push(c0+(c3-c0)*i/80);for(const p of[c1,c2,...S.pil])CZ.push(p-.035,p+.035);CZ.sort((a,b)=>a-b);
+  const cs=CZ.map(z=>{const b=BELT(z)+.02,h=Math.max(.004,rY(z)-b),k=Math.min(1,h/(roof-b)),gw=HW(z)*.9,tw=gw-(gw-S.rw)*k;
+    return{side:[[gw,b],[gw*.985+tw*.015,b+h*.07],[tw+(gw-tw)*.1,b+h*.88]],rail:[[tw+(gw-tw)*.1,b+h*.88],[tw*.97,b+h*.96],[tw*.9,b+h]],top:[[tw*.9,b+h],[tw*.5,b+h+.014],[0,b+h+.02]],h}});
+  const cl=k=>cs.map((s,i)=>s[k].map(([x,y])=>[x,y,CZ[i]]));
+  const slope=z=>z<c1-.05||z>c2+.05;
+  skin(V,cl('side'),(i,j)=>{const z=(CZ[i]+CZ[i+1])/2;if(j===0||cs[i].h<.14||z<c0+S.cpil||z>c3-.14)return 0;return S.pil.some(p=>Math.abs(z-p)<.036)?2:1});
+  skin(V,cl('rail'),(i,j)=>roofMat&&!slope((CZ[i]+CZ[i+1])/2)?roofMat:0);
+  skin(V,cl('top'),(i,j)=>{const z=(CZ[i]+CZ[i+1])/2;return slope(z)&&z>c0+.07&&z<c3-.05?1:(slope(z)?0:roofMat)});
+  /* krom: cam çıtası, yan şerit, yağmur oluğu, marşpiyel */
+  pipe(V,cs.map((s,i)=>[s.side[0][0]+.004,s.side[0][1]+.008,CZ[i]]),.011,5);
+  pipe(V,cs.filter(s=>s.h>.2).map(s=>{const i=cs.indexOf(s);return[s.rail[0][0]+.006,s.rail[0][1],CZ[i]]}),.009,5);
+  pipe(V,[z0+.03,-.5,.5,z1-.03].map(z=>[HW(z)*1.016,.72,z]),.014,5);
+  for(const w of[W.zr,W.zf]){const path=[];for(let i=0;i<=20;i++){const a=i/20*3.14159,z=w-R*Math.cos(a);path.push([HW(z)*.985,Math.max(.27,Y+R*Math.sin(a)),z])}pipe(V,path,.014,2)}
+  /* tamponlar */
+  for(const[z,d]of[[z0,-1],[z1,1]]){const w=HW(z),zz=z+d*.075;
+    cbox(V,[0,.43,zz],[w+.015,.052,.05],5);cbox(V,[0,.43,zz+d*.052],[w*.9,.016,.006],2);
+    for(const s of[-1,1]){cbox(V,[s*w*.99,.43,z-d*.06],[.035,.052,.13],5);cbox(V,[s*.4,.44,zz+d*.06],[.035,.085,.02],2)}
+    cbox(V,[0,.315,z-d*.03],[w*.9,.05,.02],2)}
+  /* ön yüz */
+  const f=z1+.008,hb=BELT(z1);
+  cbox(V,[0,.66,f-.006],[HW(z1)*.93,.115,.006],2);
+  for(const y of[.585,.62,.655,.69,.725])cbox(V,[0,y,f+.004],[S.grille,.0075,.006],5);
+  cbox(V,[0,.655,f+.012],[.05,.05,.006],5);cbox(V,[0,.655,f+.02],[.03,.03,.004],7);
+  cbox(V,[0,.778,f],[HW(z1)*.95,.012,.01],5);
+  for(const s of[-1,1]){
+    if(S.lamp==='rect'){const x=s*.595;cbox(V,[x,.66,f+.002],[.19,.098,.008],5);cbox(V,[x,.66,f+.011],[.17,.08,.006],9);cbox(V,[x,.66,f+.019],[.006,.078,.002],5)}
+    else for(const x of S.lamp==='quad'?[s*.68,s*.47]:[s*.6]){const r=S.lamp==='quad'?.088:.115;ellipsoid(V,[x,.66,f+.006],[r+.022,r+.022,.022],5);ellipsoid(V,[x,.66,f+.022],[r,r,.022],9)}
+    cbox(V,[s*.6,.515,f],[.13,.026,.01],10);
+    /* stoplar */
+    const r=z0-.008;cbox(V,[s*.66,.66,r],[.135,.11,.008],5);cbox(V,[s*.66,.695,r-.01],[.115,.055,.006],7);cbox(V,[s*.66,.613,r-.01],[.115,.022,.006],10);cbox(V,[s*.66,.574,r-.01],[.115,.012,.006],9);
+    if(S.fin)pipe(V,[[HW(z0)*.93,BELT(z0)+.01,z0+.02],[HW(z0)*.94,BELT(z0)+.065,z0+.08],[HW(z0)*.95,BELT(z0)+.015,z0+.85]],.022,0,s>0);
+    /* aynalar, kapı kolları */
+    const mz=c3-.2,mx=HW(mz)*.9;pipe(V,[[s*mx,BELT(mz)+.03,mz],[s*(mx+.12),BELT(mz)+.1,mz]],.014,5,false);ellipsoid(V,[s*(mx+.14),BELT(mz)+.12,mz],[.07,.048,.05],5,.8);
+    for(const z of S.handle)cbox(V,[s*(HW(z)*.99),.8,z],[.012,.016,.075],5);
+    /* kapı çizgileri */
+    for(const z of S.door)cbox(V,[s*(HW(z)*.997),.62,z],[.004,.21,.006],2);
+  }
+  cbox(V,[0,.64,z0-.012],[.27,.066,.004],11);for(let i=-4;i<=4;i++)if(i)cbox(V,[i*.052,.64,z0-.018],[.012,.033,.002],2);
+  cbox(V,[0,.43,z1+.14],[.24,.05,.003],11);for(let i=-4;i<=4;i++)if(i)cbox(V,[i*.047,.43,z1+.145],[.011,.026,.002],2);
+  cbox(V,[0,.79,z0-.006],[.5,.008,.006],5);
+  /* silecek, anten, egzoz */
+  for(const x of[.1,-.45])pipe(V,[[x+.34,BELT(c3)+.055,c3-.05],[x,BELT(c3)+.11,c3-.16]],.008,2,false);
+  pipe(V,[[-.72,BELT(c3),c3+.1],[-.78,1.45,c3-.12]],.006,5,false);
+  pipe(V,[[.48,.31,z0+.2],[.48,.31,z0-.14]],.045,5,false);ellipsoid(V,[.48,.31,z0-.14],[.036,.036,.008],2);
+  /* tekerlekler; fabrika jantta krom göbek kapağı */
+  for(const zw of[W.zr,W.zf])for(const s of[-1,1]){addWheel(V,s,zw,Y,W.k,W.face);if(!((o&&o.spk)|0)){ellipsoid(V,[s*(W.face+.006),Y,zw],[.03,W.k*.2,W.k*.2],5);ellipsoid(V,[s*(W.face+.036),Y,zw],[.012,W.k*.07,W.k*.07],5)}}
+  return V;
+}
+{
+  const wh={zr:-1.3,zf:1.36,y:.335,k:.775,face:.875};
+  const add=(name,tip,len,S)=>{const i=MODELS.length;MODELS.push({name,tip,light:9,classic:1,wh,body:[[len[0],.86,.3,.95],[len[1],.84,.3,.9]],cab:MODELS[0].cab});SPEC[i]=S};
+  /* Özeyir: köşeli, dört kapılı aile sedanı */
+  add('Özeyir','Klasik aile sedanı · köşeli kasa',[-2.14,2.1],{lamp:'rect',grille:.39,
+    hw:[[-2.14,.83],[-1.9,.86],[1.8,.86],[2.1,.83]],belt:[[-2.14,.93],[-1.3,.945],[0,.93],[.9,.915],[2.1,.85]],top:[[-2.14,.93],[0,.93],[2.1,.85]],
+    cab:[-1.36,-.86,.42,1.02],roof:1.43,rw:.66,cpil:.34,pil:[-.3],handle:[-.56,.12],door:[-.96,-.3,.62]});
+  add('Emektar','Klasik steyşın · bagajı geniş',[-2.16,2.1],{lamp:'round',grille:.4,
+    hw:[[-2.16,.84],[-1.9,.86],[1.8,.86],[2.1,.83]],belt:[[-2.16,.93],[0,.93],[.9,.915],[2.1,.85]],top:[[-2.16,.93],[0,.93],[2.1,.85]],
+    cab:[-2.13,-1.96,.42,1.02],roof:1.47,rw:.68,cpil:.14,pil:[-1.2,-.3],handle:[-.56,.12],door:[-.96,-.3,.62]});
+  add('Efsane','60\'lar salonu · dörtlü far, beyaz tavan',[-2.28,2.22],{lamp:'quad',grille:.33,fin:1,two:1,
+    hw:[[-2.28,.83],[-1.9,.88],[1.9,.88],[2.22,.84]],belt:[[-2.28,.9],[-1.4,.915],[0,.9],[.9,.89],[2.22,.83]],top:[[-2.28,.9],[0,.9],[2.22,.83]],
+    cab:[-1.25,-.82,.3,.92],roof:1.38,rw:.64,cpil:.3,pil:[-.32],handle:[-.52,.1],door:[-.92,-.32,.56]});
+}
 /* ================= 3B ÇİZİM MOTORU ================= */
 const glc=$('gl'), gl=glc.getContext('webgl',{antialias:true,alpha:false,powerPreference:'high-performance'});
 const SEG=4, HW=6, CH=32;
@@ -626,7 +714,14 @@ void main(){
  vec3 N=normalize(vN),V=normalize(uCam-vW);if(dot(N,V)<0.)N=-N;
  vec3 base=paint*paint,emit=vec3(0.);float gloss=1.,refl=.07,metal=0.,flake=0.;
  float ax=abs(vO.x),y=vO.y,z=vO.z;
- if(vM<.5){
+ if(vM<.5&&light_>8.){
+   flake=1.;
+   if((decal<.5&&stripe>.5||abs(decal-2.)<.5)&&ax>.12&&ax<.3&&vON.y>.55)base=dcol;
+   if(abs(decal-3.)<.5&&ax<.34&&vON.y>.45)base=dcol;
+   if(abs(decal-6.)<.5&&y>1.2&&vON.y>.5){vec2 g=floor(vec2(vO.x,z)*7.);base=mod(g.x+g.y,2.)<1.?dcol:vec3(.008);}
+   if(y<.32){base=vec3(.012);flake=0.;}
+   base*=mix(.6,1.,smoothstep(.3,.66,y));
+ }else if(vM<.5){
    flake=1.;
    if((decal<.5&&stripe>.5||abs(decal-2.)<.5)&&ax>.12&&ax<.3&&vON.y>.55)base=dcol;
    if(abs(decal-3.)<.5&&ax<.34&&vON.y>.45)base=dcol;
@@ -695,7 +790,11 @@ void main(){
  }else if(vM>5.5){
    if(vM<6.5)flake=1.;
    else if(vM<7.5){base=vec3(0.);emit=vec3(1.,.015,.02)*(.28+uNight*.7+brake*2.);base=vec3(.08,0.,0.);refl=.25;}
-   else{base=rimc*rimc;metal=1.;refl=.45;}
+   else if(vM<8.5){base=rimc*rimc;metal=1.;refl=.45;}
+   else if(vM<9.5){base=vec3(.55,.58,.62);metal=1.;refl=.4;emit=hlc*(.12+uNight*2.4)*(.8+.2*step(.5,fract(vO.x*28.)));}
+   else if(vM<10.5){base=vec3(.55,.2,.004);emit=vec3(.3,.11,0.)*(.3+uNight);refl=.25;}
+   else if(vM<11.5){base=vec3(.55);emit=vec3(.14)*uNight;}
+   else{base=vec3(.62,.6,.52);flake=1.;}
  }else if(vM<1.5){base=vec3(.004,.008,.016);refl=.22;
    if(tint<.5){float cz=glass.x;
      float seat=smoothstep(.13,.1,length(vec2((z-cz+.12)*1.1,(y-glass.y-.1)*.75)));
@@ -783,15 +882,15 @@ const mkBuf=(data,stride)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUF
 function attribs(list,stride){for(let i=0;i<5;i++)gl.disableVertexAttribArray(i);for(const[i,size,off]of list){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,size,gl.FLOAT,false,stride*4,off*4)}}
 const drawWorld=(o,M=IDENT)=>{gl.bindBuffer(gl.ARRAY_BUFFER,o.b);attribs([[0,3,0],[1,3,3],[2,3,6],[3,1,9]],10);gl.uniformMatrix4fv(PW.u.uM,false,M);gl.drawArrays(gl.TRIANGLES,0,o.n)};
 const hex=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255), lin=c=>hex(c).map(v=>v*v);
-function carMesh(mi,c){const o=c.mod||{},k=[mi,o.wing,o.kit,o.hood,o.exh].map(v=>v|0).join('-');
-  if(!carBuf[k]){const a=smoothCar(mi),b=kitParts(mi,o,a),v=new Float32Array(a.length+b.length);v.set(a);v.set(b,a.length);carBuf[k]=mkBuf(v,7)}return carBuf[k]}
+function carMesh(mi,c){const o=c.mod||{},k=[mi,o.wing,o.kit,o.hood,o.exh,MODELS[mi].classic&&o.spk?1:0].map(v=>v|0).join('-');
+  if(!carBuf[k]){const a=smoothCar(mi,o),b=kitParts(mi,o,a),v=new Float32Array(a.length+b.length);v.set(a);v.set(b,a.length);carBuf[k]=mkBuf(v,7)}return carBuf[k]}
 function bindCar(o,sh){gl.bindBuffer(gl.ARRAY_BUFFER,o.b);attribs(sh?[[0,3,0]]:[[0,3,0],[1,3,3],[3,1,6]],7)}
 function drawCar3(o,M,c,alpha=1){const Md=MODELS[c.model];bindCar(o);gl.uniformMatrix4fv(PC.u.uM,false,M);
   gl.uniform3fv(PC.u.paint,hex(c.col));gl.uniform3fv(PC.u.rimc,hex(c.rim));gl.uniform3f(PC.u.ends,Md.body[0][0],Md.fixed?Md.body[0][3]:curve(SPEC[c.model].top)(Md.body[0][0]),Md.body[Md.body.length-1][0]);
-  gl.uniform1f(PC.u.light_,Md.light);gl.uniform1f(PC.u.studio,c.studio||0);gl.uniform1f(PC.u.spin,((c.z||0)*.9)%6.2832);const md=c.mod||{};gl.uniform1f(PC.u.spokes,[[5,10,5,12,7][c.model],5,7,10,12,18][md.spk|0]);
+  gl.uniform1f(PC.u.light_,Md.light);gl.uniform1f(PC.u.studio,c.studio||0);gl.uniform1f(PC.u.spin,((c.z||0)*.9)%6.2832);const md=c.mod||{};gl.uniform1f(PC.u.spokes,[[5,10,5,12,7][c.model]||16,5,7,10,12,18][md.spk|0]);
   gl.uniform3f(PC.u.body,c.y||0,c.pit||0,c.roll||0);
-  gl.uniform3f(PC.u.steerW,(c.steer||0)*.36,Md.fixed?1.36:1.45,Md.fixed?.86:.855);
-  gl.uniform3f(PC.u.stance,[0,.055,.1][md.low|0],[0,.09,.2][md.camber|0],Md.fixed?.372:.368);gl.uniform1f(PC.u.fin,md.fin|0);gl.uniform1f(PC.u.decal,md.decal|0);gl.uniform1f(PC.u.tint,md.tint|0);gl.uniform3fv(PC.u.dcol,DCOL[md.dcol|0]);gl.uniform3fv(PC.u.hlc,HLC[md.hl|0]);if(Md.fixed)gl.uniform2f(PC.u.glass,-.2,.98);else{const C=SPEC[c.model];gl.uniform2f(PC.u.glass,(C.cab[1]+C.cab[2])/2+.12,curve(C.top)(0));}if(Md.fixed)gl.uniform4f(PC.u.wheel,-1.36,1.36,.372,.86);else gl.uniform4f(PC.u.wheel,-1.42,1.45,.368,.855);gl.uniform1f(PC.u.stripe,Md.stripe||0);gl.uniform1f(PC.u.brake,c.brake||0);gl.uniform1f(PC.u.uAlpha,alpha);gl.drawArrays(gl.TRIANGLES,0,o.n)}
+  const WH=Md.wh;gl.uniform3f(PC.u.steerW,(c.steer||0)*.36,WH?WH.zf:Md.fixed?1.36:1.45,WH?WH.face-.21:Md.fixed?.86:.855);
+  gl.uniform3f(PC.u.stance,[0,.055,.1][md.low|0],[0,.09,.2][md.camber|0],WH?WH.y:Md.fixed?.372:.368);gl.uniform1f(PC.u.fin,md.fin|0);gl.uniform1f(PC.u.decal,md.decal|0);gl.uniform1f(PC.u.tint,md.tint|0);gl.uniform3fv(PC.u.dcol,DCOL[md.dcol|0]);gl.uniform3fv(PC.u.hlc,HLC[md.hl|0]);if(Md.fixed)gl.uniform2f(PC.u.glass,-.2,.98);else{const C=SPEC[c.model];gl.uniform2f(PC.u.glass,(C.cab[1]+C.cab[2])/2+.12,curve(C.top)(0));}if(WH)gl.uniform4f(PC.u.wheel,WH.zr,WH.zf,WH.y,WH.k);else if(Md.fixed)gl.uniform4f(PC.u.wheel,-1.36,1.36,.372,.86);else gl.uniform4f(PC.u.wheel,-1.42,1.45,.368,.855);gl.uniform1f(PC.u.stripe,Md.stripe||0);gl.uniform1f(PC.u.brake,c.brake||0);gl.uniform1f(PC.u.uAlpha,alpha);gl.drawArrays(gl.TRIANGLES,0,o.n)}
 
 /* --- geometri kurucu (p,n,renk,malzeme) --- */
 class Mesh{
@@ -1391,7 +1490,7 @@ function startNow(i){
   const grid=[[0,13],[.62,18],[-.62,18],[.64,13],[-.64,13]];
   const base=[98,100,101.5][conf.diff];
   cars=grid.map(([x,z],n)=>({n,x,z,v:0,max:n?base:102+1.2*lv('motor'),col:n?others[(n*3)%others.length]:conf.paint,rim:n?RIMS[n%3]:conf.rim,
-    mod:n?{wing:n%2,kit:n%3,decal:[0,2,0,4,5][n],dcol:n%4}:conf.mod,neon:n?null:NEON[conf.neon][1],flame:n?FLAME[0]:FLAME[conf.flame],model:n?(conf.model+n)%MODELS.length:conf.model,turbo:0,charges:n?3:3+Math.floor(lv('tank')/2),hit:0,done:0,lane:x,skill:.66+n*.06+conf.diff*.05,spin:0,spinv:0,acc:0,spark:0,gear:0,shift:0,seen:null,dodge:true,steer:0,brake:0,slide:0,vx:0,drift:0,roll:0,pit:0,yaw:0,wall:0,y:0,vy:0,charge:0,dboost:0,draft:0,sl:0,offw:0,air:0,av:0,jump:0,ramp:null,note:'',noteT:0,jumps:0}));
+    mod:n?(MODELS[(conf.model+n)%MODELS.length].classic?{}:{wing:n%2,kit:n%3,decal:[0,2,0,4,5][n],dcol:n%4}):conf.mod,neon:n?null:NEON[conf.neon][1],flame:n?FLAME[0]:FLAME[conf.flame],model:n?(conf.model+n)%MODELS.length:conf.model,turbo:0,charges:n?3:3+Math.floor(lv('tank')/2),hit:0,done:0,lane:x,skill:.66+n*.06+conf.diff*.05,spin:0,spinv:0,acc:0,spark:0,gear:0,shift:0,seen:null,dodge:true,steer:0,brake:0,slide:0,vx:0,drift:0,roll:0,pit:0,yaw:0,wall:0,y:0,vy:0,charge:0,dboost:0,draft:0,sl:0,offw:0,air:0,av:0,jump:0,ramp:null,note:'',noteT:0,jumps:0}));
   if(mode===2){cars=[cars[0]];cars[0].x=0;cars[0].lane=0;ghost=ghostLoad(i)}else ghost=null;
   rec=[];recT=0;paused=0;fireT=0;camS.air=0;$('pause').classList.add('hide');
   t=0;count=3.2;state='race';wind=0;skidReset();got=0;parts=[];camS.x=0;
